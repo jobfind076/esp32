@@ -8,6 +8,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "bme280.h"
 #include "relay.h"
 #include "sg90.h"
 #include "uart.h"
@@ -27,6 +28,7 @@
 #define I2C_MASTER_NUM I2C_NUM_0
 #define I2C_SDA_GPIO GPIO_NUM_8
 #define I2C_SCL_GPIO GPIO_NUM_9
+#define I2C_FREQ_HZ 100000
 
 // Налаштування ADC
 #define ADC_CHANNEL ADC_CHANNEL_0 // GPIO 1 на ESP32-S3
@@ -42,7 +44,7 @@
 #define BME280_ADDR 0x76 // Якщо не знайдено, змініть на 0x77
 #define DS1307_ADDR 0x68
 
-static const char *TAG = "LOGGER";
+const char *TAG = "LOGGER";
 
 // Стан системи
 typedef struct
@@ -101,13 +103,30 @@ void init_sensors(void)
         .atten = ADC_ATTEN_DB_12, // Діапазон до ~3.1В
     };
     adc_oneshot_config_channel(g_adc1_handle, ADC_CHANNEL, &config);
+
+    bme280_init(g_i2c_bus_handle, BME280_ADDR, I2C_FREQ_HZ);
 }
 
 // Імітація зчитування I2C датчика (замініть на реальний запит до BME280/SHT31)
 float read_i2c_temperature(void)
 {
-    // Приклад: i2c_master_transmit_receive(...)
-    return 24.5f + (rand() % 60) / 10.0f; // Генерує 24.5 .. 30.4 °C для тесту
+    uint8_t raw_data[8];
+    float temperature = 0.0f;
+
+    esp_err_t res = bme280_read_regs(REG_PRESS_MSB, raw_data, 8);
+
+    if (res == ESP_OK)
+    {
+        int32_t adc_T = (raw_data[3] << 12) | (raw_data[4] << 4) | (raw_data[5] >> 4);
+        temperature = compensate_temp(adc_T);
+
+        return temperature;
+    }
+    else
+    {
+        // Приклад: i2c_master_transmit_receive(...)
+        return 0; //24.5f + (rand() % 60) / 10.0f; // Генерує 24.5 .. 30.4 °C для тесту
+    }
 }
 
 // --- Колбек періодичного таймера (неблокуючий) ---
